@@ -1,0 +1,34 @@
+name: Review selection recovery
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  selection-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Existing source and rights checks
+        run: npm run check
+      - name: Selection validation and recovery tests
+        run: npm test
+      - name: Install the isolated browser test runtime
+        run: |
+          npm install --prefix "$RUNNER_TEMP/product-browser" --no-save --ignore-scripts playwright@1.65.2
+          node "$RUNNER_TEMP/product-browser/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Desktop, mobile, keyboard, and storage failure journeys
+        env:
+          NODE_PATH: ${{ runner.temp }}/product-browser/node_modules
+        run: node tests/browser-selection.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selection-recovery-review
+          path: test-results/selection/
+          if-no-files-found: ignore

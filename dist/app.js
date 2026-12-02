@@ -1,3 +1,4 @@
+import {MAX_SELECTION_BYTES, parseSelection, exportSelection, mergeSelection, readStoredSelection, writeStoredSelection} from './selection.js';
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character]));
 const asArray = value => value == null ? [] : Array.isArray(value) ? value : [value];
@@ -5,7 +6,11 @@ const paragraphs = value => asArray(value).map(line => `<p>${esc(typeof line ===
 const state = {questions: [], situations: [], dimensions: [], writing: [], saved: new Set(), savedOnly: false, universalOnly: false, page: 0, universal: []};
 const pageSize = 12;
 let returnFocus;
-try { state.saved = new Set(JSON.parse(localStorage.getItem('boq-selection') || '[]').map(Number)); } catch { /* Browsing works when storage is unavailable. */ }
+const storedSelection = readStoredSelection(() => window.localStorage);
+state.saved = new Set(storedSelection.ids);
+let selectionPersists = storedSelection.status !== 'unavailable';
+const storageWarning = 'Your browser couldn’t save this selection. It’s available for this visit; export a backup before leaving.';
+function selectionStatus(message) { $('#selection-status').textContent = message + (selectionPersists ? '' : ' ' + storageWarning); }
 
 async function readData(path, fallback) {
   const response = await fetch(path);
@@ -14,8 +19,10 @@ async function readData(path, fallback) {
 }
 
 function persist() {
-  try { localStorage.setItem('boq-selection', JSON.stringify([...state.saved])); } catch { /* Selection remains available for this visit. */ }
+  selectionPersists = writeStoredSelection(() => window.localStorage, [...state.saved]);
   $('#saved-count').textContent = state.saved.size;
+  $('#selection-storage-note').textContent = selectionPersists ? 'Your selection stays in this browser. No account is needed.' : storageWarning;
+  if (!selectionPersists) selectionStatus('');
 }
 
 function normaliseQuestion(question) {
@@ -169,6 +176,7 @@ document.addEventListener('click', async event => {
     const id = Number(save.dataset.save);
     state.saved.has(id) ? state.saved.delete(id) : state.saved.add(id);
     renderQuestions();
+    selectionStatus(`Question ${id} ${state.saved.has(id) ? 'added' : 'removed'}. ${state.saved.size} selected.`);
     if ($('#reader').open) { openQuestion(id, false); $(`[data-save="${id}"]`, $('#reader')).focus(); }
   } else if (dimensionRead) {
     const item = state.dimensions.find(value => String(value.id) === dimensionRead.dataset.dimensionRead);
@@ -212,6 +220,36 @@ $('#print-selection').addEventListener('click', () => {
   $('#print-content').innerHTML = `<h1>The 99 Essential Business Questions</h1><p>My selection · ${selected.length} questions</p>${selected.map(question => `<article><h2>${question.id}. ${esc(question.text)}</h2>${question.why.length ? `<h3>Why ask?</h3>${paragraphs(question.why)}` : ''}${question.insights.length ? `<h3>Possible insights</h3>${paragraphs(question.insights)}` : ''}<div class="notes-space"><h3>My response / action</h3></div></article>`).join('')}<p>© The authors · Filament Publishing, 2016 · ${esc(state.sourceLabel)}</p>`;
   window.print();
 });
+
+$('#export-selection').addEventListener('click', () => {
+  if (!state.saved.size) { selectionStatus('Save a question with + before exporting.'); return; }
+  let url;
+  try {
+    url = URL.createObjectURL(new Blob([exportSelection([...state.saved])], {type: 'application/json'}));
+    const link = document.createElement('a');
+    link.href = url; link.download = 'book-of-questions-selection.json';
+    document.body.append(link); link.click(); link.remove();
+    selectionStatus('Selection export prepared. Keep the JSON file to restore these question numbers.');
+  } catch { selectionStatus('The export couldn’t be prepared. Your selection is unchanged.'); }
+  finally { if (url) setTimeout(() => URL.revokeObjectURL(url), 1000); }
+});
+$('#import-selection').addEventListener('click', () => $('#selection-file').click());
+$('#selection-file').addEventListener('change', async event => {
+  const input = event.currentTarget;
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    if (file.size > MAX_SELECTION_BYTES) throw new Error('The selection file must be 16 KB or smaller.');
+    const imported = parseSelection(await file.text());
+    const combined = mergeSelection([...state.saved], imported);
+    const added = combined.length - state.saved.size;
+    state.saved = new Set(combined);
+    renderQuestions();
+    selectionStatus(added + ' new ' + (added === 1 ? 'question' : 'questions') + ' added. ' + state.saved.size + ' selected.');
+  } catch (error) { selectionStatus('Import didn’t change your selection. ' + error.message); }
+  finally { input.value = ''; }
+});
+
 window.addEventListener('hashchange', route);
 
 try {
@@ -238,6 +276,8 @@ try {
   $('#edition-note').innerHTML = `<p>${esc(book.editionNote ?? state.sourceLabel)}</p>${book.source?.status ? `<p>${esc(book.source.status)}</p>` : ''}<p>The text follows the revised print layout dated 23 February 2017. The complete PDF includes the original illustrations, diagrams, and author biographies.</p>`;
   if (!Array.isArray(dimensions) && dimensions.introduction) $('#dimension-introduction').innerHTML = paragraphs(dimensions.introduction);
   renderDimensions(); renderQuestions(); route();
+  if (storedSelection.status === 'invalid') selectionStatus('The saved selection couldn’t be restored because its question numbers are invalid. Import a backup if you have one.');
+  else if (!selectionPersists) selectionStatus('');
 } catch (error) {
   $('#load-error').hidden = false;
   $('#result-count').textContent = 'The questions couldn’t be loaded.';

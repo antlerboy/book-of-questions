@@ -456,3 +456,7 @@ dialog::backdrop { background: rgb(18 16 11 / 74%); backdrop-filter: blur(3px); 
   a { color: black; text-decoration: none; }
   @page { margin: 18mm; }
 }
+
+.selection-backup { display: flex; flex-wrap: wrap; gap: 8px; }
+.selection-backup .button { min-height: 44px; }
+.selection-status { overflow-wrap: anywhere; }
